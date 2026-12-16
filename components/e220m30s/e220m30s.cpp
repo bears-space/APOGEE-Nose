@@ -61,6 +61,7 @@ class NarrowbandRadio {
     EspHal hal;
     Module module;
     LLCC68 radio;
+    bool last_packet_valid = false;
 
     TaskHandle_t rxtxTaskHandle;
     // index of the task notification used by the radio ISR callback
@@ -97,7 +98,7 @@ class NarrowbandRadio {
     QueueHandle_t sensorDataQueue;
 
     size_t pack_messages(std::span<uint8_t> buffer, QueueHandle_t queue);
-    void unpack_messages(std::span<const uint8_t> buffer, QueueHandle_t queue);
+    bool unpack_messages(std::span<const uint8_t> buffer, QueueHandle_t queue);
     void transmit_data(std::span<uint8_t> buffer);
     bool listen(uint16_t timeout_ms, bool return_on_receive,
                 QueueHandle_t rxQueue);
@@ -287,8 +288,20 @@ size_t NarrowbandRadio<RadioType>::pack_messages(std::span<uint8_t> buffer,
 // message. Malformed frames (length exceeding the packet) drop the rest of
 // the packet, so a damaged stream cannot desynchronize subsequent packets.
 template <typename RadioType>
-void NarrowbandRadio<RadioType>::unpack_messages(
+bool NarrowbandRadio<RadioType>::unpack_messages(
     std::span<const uint8_t> buffer, QueueHandle_t queue) {
+    /*
+    | Condition | Return |
+    |---|---|
+    | Successfully unpacked messages | `true` |
+    | Empty packet | `false` |
+    | Only zero-length frames | `false` |
+    | Truncated or malformed frame | `false` |
+    | Memory allocation failure | `false` |
+    | Receive queue full | `false` |    
+    */
+
+
     size_t offset = 0;
 
     while (offset < buffer.size()) {
@@ -302,14 +315,14 @@ void NarrowbandRadio<RadioType>::unpack_messages(
                      "Truncated message (%u bytes claimed, %u left), dropping "
                      "rest of packet",
                      (unsigned)length, (unsigned)(buffer.size() - offset));
-            break;
+            return false;
         }
 
         uint8_t* data = (uint8_t*)malloc(length);
         if (data == nullptr) {
             ESP_LOGE(TAG, "Out of memory for %u-byte message",
                      (unsigned)length);
-            break;
+            return false;
         }
 
         memcpy(data, buffer.data() + offset, length);
@@ -319,8 +332,10 @@ void NarrowbandRadio<RadioType>::unpack_messages(
         if (xQueueSend(queue, &msg, (TickType_t)0) != pdTRUE) {
             ESP_LOGW(TAG, "Receive queue full, dropping message");
             free(data);
+            return false;
         }
     }
+    return true;
 }
 
 template <typename RadioType>
@@ -407,7 +422,13 @@ bool NarrowbandRadio<RadioType>::listen(uint16_t timeout_ms,
         // software timeout can race with a packet completing in the last tick
         if (radio.getIrqFlags() & RADIOLIB_SX126X_IRQ_RX_DONE) {
             handle_receive(rxQueue);
-            packet_received = true;
+
+            if (last_packet_valid) {
+                ESP_LOGI(TAG, "Packet received successfully");
+                packet_received = true;
+            } else {
+                ESP_LOGW(TAG, "Packet received but invalid");
+            }
         }
 
         if (count == 0) {
@@ -425,6 +446,8 @@ bool NarrowbandRadio<RadioType>::listen(uint16_t timeout_ms,
 
 template <typename RadioType>
 void NarrowbandRadio<RadioType>::handle_receive(QueueHandle_t rxQueue) {
+    last_packet_valid = false;
+
     size_t len = radio.getPacketLength();
     if (len == 0) {
         ESP_LOGD(TAG, "RX_DONE without payload, ignoring");
@@ -446,7 +469,7 @@ void NarrowbandRadio<RadioType>::handle_receive(QueueHandle_t rxQueue) {
         ESP_LOGW(TAG, "Failed to read received packet, code %d", state);
     } else {
         ESP_LOGI(TAG, "Received %u-byte packet", (unsigned)len);
-        unpack_messages(std::span<const uint8_t>(buf, len), rxQueue);
+        last_packet_valid = unpack_messages(std::span<const uint8_t>(buf, len), rxQueue);
     }
 
     free(buf);
