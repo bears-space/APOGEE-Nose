@@ -10,6 +10,8 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
+#include <new>
 #include <span>
 
 #include "driver/gpio.h"
@@ -86,8 +88,7 @@ class NarrowbandRadio {
         RADIOLIB_SX126X_MAX_PACKET_LENGTH;
     static constexpr size_t max_message_length = max_payload_size - 1;
 
-    static constexpr uint32_t tx_timeout_ms =
-        500;  // base timeout, extended by airtime in transmit_data()
+    static constexpr uint32_t tx_timeout_ms = 500;  // margin over airtime
 
     // At 2.4 kbps, preamble + sync take ~20 ms and a full packet ~880 ms.
     // Both extensions are measured from the original command deadline.
@@ -98,13 +99,18 @@ class NarrowbandRadio {
     QueueHandle_t commandQueue;
     QueueHandle_t sensorDataQueue;
 
-    size_t pack_messages(std::span<uint8_t> buffer, QueueHandle_t queue);
-    bool unpack_messages(std::span<const uint8_t> buffer, QueueHandle_t queue);
-    void transmit_data(std::span<uint8_t> buffer);
+    void transmit_queued(QueueHandle_t queue);
     enum class ListenMode { CommandWindow, UntilValidPacket };
     bool listen(QueueHandle_t rxQueue, ListenMode mode);
 
    private:
+    // A failed start must not let the next batch overwrite the packed bytes.
+    std::array<uint8_t, max_payload_size> tx_buffer;
+    size_t pending_bytes = 0;
+
+    size_t pack_messages(std::span<uint8_t> buffer, QueueHandle_t queue);
+    bool unpack_messages(std::span<const uint8_t> buffer, QueueHandle_t queue);
+    uint32_t wait_for_tx(TickType_t timeout);
     bool wait_for_rx_done(TickType_t start, ListenMode mode);
 
    public:
@@ -118,14 +124,8 @@ class RocketRadio : public NarrowbandRadio<RocketRadio> {
    public:
     void rxtx_task() {
         ESP_LOGI(TAG, "Rocket rxtx task started");
-        std::array<uint8_t, max_payload_size> tx_buffer;
-
         while (true) {
-            // transmit all queued sensor data (whole messages, batched)
-            size_t bytes_copied = pack_messages(tx_buffer, sensorDataQueue);
-            transmit_data(std::span<uint8_t>(tx_buffer.data(), bytes_copied));
-
-            // listen for commands until the next transmission interval
+            transmit_queued(sensorDataQueue);
             listen(commandQueue, ListenMode::CommandWindow);
         }
     }
@@ -141,8 +141,6 @@ class GroundRadio : public NarrowbandRadio<GroundRadio> {
    public:
     void rxtx_task() {
         ESP_LOGI(TAG, "Ground rxtx task started");
-        std::array<uint8_t, max_payload_size> tx_buffer;
-
         while (true) {
             // wait for a rocket transmission; received messages land in
             // sensorDataQueue
@@ -151,9 +149,7 @@ class GroundRadio : public NarrowbandRadio<GroundRadio> {
                 continue;
             }
 
-            // respond with all queued commands
-            size_t bytes_copied = pack_messages(tx_buffer, commandQueue);
-            transmit_data(std::span<uint8_t>(tx_buffer.data(), bytes_copied));
+            transmit_queued(commandQueue);
         }
     }
 };
@@ -286,95 +282,118 @@ size_t NarrowbandRadio<RadioType>::pack_messages(std::span<uint8_t> buffer,
     return offset;
 }
 
-// Parses [length][payload] frames from a received packet and enqueues each
-// message. Malformed frames (length exceeding the packet) drop the rest of
-// the packet, so a damaged stream cannot desynchronize subsequent packets.
+// Validate the entire packet before publishing any message. Zero-length
+// frames are reserved and cannot make an otherwise empty packet valid.
 template <typename RadioType>
 bool NarrowbandRadio<RadioType>::unpack_messages(
     std::span<const uint8_t> buffer, QueueHandle_t queue) {
-    /*
-    | Condition | Return |
-    |---|---|
-    | Successfully unpacked messages | `true` |
-    | Empty packet | `false` |
-    | Only zero-length frames | `false` |
-    | Truncated or malformed frame | `false` |
-    | Memory allocation failure | `false` |
-    | Receive queue full | `false` |    
-    */
-
-
-    size_t offset = 0;
-
-    while (offset < buffer.size()) {
-        uint8_t length = buffer[offset++];
-        if (length == 0) {
-            continue;  // zero-length frame; reserved for future use (e.g.
-                       // acknowledgements)
-        }
-        if (offset + length > buffer.size()) {
-            ESP_LOGW(TAG,
-                     "Truncated message (%u bytes claimed, %u left), dropping "
-                     "rest of packet",
-                     (unsigned)length, (unsigned)(buffer.size() - offset));
+    size_t count = 0;
+    for (size_t offset = 0; offset < buffer.size();) {
+        const size_t length = buffer[offset++];
+        if (length > buffer.size() - offset) {
+            ESP_LOGW(TAG, "Truncated frame, dropping packet");
             return false;
         }
-
-        uint8_t* data = (uint8_t*)malloc(length);
-        if (data == nullptr) {
-            ESP_LOGE(TAG, "Out of memory for %u-byte message",
-                     (unsigned)length);
-            return false;
-        }
-
-        memcpy(data, buffer.data() + offset, length);
+        if (length != 0) ++count;
         offset += length;
+    }
+    if (count == 0) return false;
 
-        message_t msg = {.data = data, .length = length};
-        if (xQueueSend(queue, &msg, (TickType_t)0) != pdTRUE) {
-            ESP_LOGW(TAG, "Receive queue full, dropping message");
-            free(data);
+    // The radio task is the sole writer to the inbound queue, so available
+    // space can only increase while we prepare the messages.
+    if (count > uxQueueSpacesAvailable(queue)) {
+        ESP_LOGW(TAG, "Insufficient receive queue space, dropping packet");
+        return false;
+    }
+
+    // Allocate all payloads before the first send. On failure, release every
+    // allocation whose ownership has not yet passed to the consumer.
+    struct StagedMessage {
+        message_t msg{};
+        ~StagedMessage() { free(msg.data); }
+    };
+    std::unique_ptr<StagedMessage[]> staged(new (std::nothrow)
+                                                StagedMessage[count]);
+    if (!staged) {
+        ESP_LOGE(TAG, "Out of memory staging received packet");
+        return false;
+    }
+    size_t index = 0;
+    for (size_t offset = 0; offset < buffer.size();) {
+        const size_t length = buffer[offset++];
+        if (length == 0) continue;
+
+        message_t& msg = staged[index++].msg;
+        msg.length = length;
+        msg.data = static_cast<uint8_t*>(malloc(length));
+        if (!msg.data) {
+            ESP_LOGE(TAG, "Out of memory for received message");
             return false;
         }
+        memcpy(msg.data, buffer.data() + offset, length);
+        offset += length;
+    }
+
+    for (size_t i = 0; i < count; ++i) {
+        message_t& msg = staged[i].msg;
+        if (xQueueSend(queue, &msg, 0) != pdTRUE) {
+            ESP_LOGE(TAG, "Unexpected receive queue write failure");
+            return false;
+        }
+        msg.data = nullptr;  // The consumer owns this payload now.
     }
     return true;
 }
 
+// TX and RX share a notification. Wait through unrelated wakes without
+// moving the deadline, and check the latched flags even on the last tick.
 template <typename RadioType>
-void NarrowbandRadio<RadioType>::transmit_data(std::span<uint8_t> buffer) {
-    if (buffer.empty()) {
-        return;  // nothing to send
+uint32_t NarrowbandRadio<RadioType>::wait_for_tx(TickType_t timeout) {
+    const TickType_t start = xTaskGetTickCount();
+    TickType_t elapsed = 0;
+    do {
+        ulTaskNotifyTakeIndexed(rxtxTaskNotifyIndex, pdTRUE, timeout - elapsed);
+        const uint32_t irq = radio.getIrqFlags();
+        if (irq & (RADIOLIB_SX126X_IRQ_TX_DONE | RADIOLIB_SX126X_IRQ_TIMEOUT)) {
+            return irq;
+        }
+        elapsed = xTaskGetTickCount() - start;
+    } while (elapsed < timeout);
+    return 0;
+}
+
+template <typename RadioType>
+void NarrowbandRadio<RadioType>::transmit_queued(QueueHandle_t queue) {
+    if (pending_bytes == 0) {
+        pending_bytes = pack_messages(tx_buffer, queue);
+        if (pending_bytes == 0) return;
     }
 
-    // discard stale notifications (e.g. a late RX event from a previous listen
-    // window); the radio is in standby here, so no real event can be lost
-    while (ulTaskNotifyTakeIndexed(rxtxTaskNotifyIndex, pdTRUE, 0) != 0) {
-    }
-
-    int state = radio.startTransmit(buffer.data(), buffer.size());
+    // Clear old notifications before starting. A later stale wake is harmless.
+    ulTaskNotifyTakeIndexed(rxtxTaskNotifyIndex, pdTRUE, 0);
+    int state = radio.startTransmit(tx_buffer.data(), pending_bytes);
     if (state != RADIOLIB_ERR_NONE) {
-        ESP_LOGW(TAG, "startTransmit failed, code %d", state);
+        ESP_LOGW(TAG, "TX start failed (%d), retaining batch for next slot",
+                 state);
         return;
     }
 
-    // base timeout plus on-air time of the payload (~10 bytes of
-    // preamble/sync/CRC overhead)
-    uint32_t airtime_ms = ((buffer.size() + 10) * 8 * 1000) / bitrate_bps;
-    uint32_t timeout_ms = tx_timeout_ms + airtime_ms;
-
-    ulTaskNotifyTakeIndexed(rxtxTaskNotifyIndex, pdTRUE,
-                            pdMS_TO_TICKS(timeout_ms));
-
-    // the latched TX_DONE flag, not the notification count, proves completion:
-    // the software timeout may race with TX_DONE arriving in the last tick
-    if (radio.getIrqFlags() & RADIOLIB_SX126X_IRQ_TX_DONE) {
-        ESP_LOGI(TAG, "Transmitted %u bytes", (unsigned)buffer.size());
+    const uint32_t airtime_ms = ((pending_bytes + 10) * 8 * 1000) / bitrate_bps;
+    const uint32_t irq = wait_for_tx(pdMS_TO_TICKS(tx_timeout_ms + airtime_ms));
+    if (irq & RADIOLIB_SX126X_IRQ_TX_DONE) {
+        ESP_LOGI(TAG, "Transmitted %u bytes", (unsigned)pending_bytes);
+        pending_bytes = 0;
+    } else if (irq & RADIOLIB_SX126X_IRQ_TIMEOUT) {
+        ESP_LOGW(TAG,
+                 "Radio reported TX timeout, retaining batch for next slot");
     } else {
-        ESP_LOGW(TAG, "Transmission timed out after %u ms",
-                 (unsigned)timeout_ms);
+        // The radio may have sent the packet. Without a sequence number or
+        // acknowledgement, retrying could deliver a command twice.
+        ESP_LOGE(TAG, "TX completion unknown for %u bytes, no automatic replay",
+                 (unsigned)pending_bytes);
+        pending_bytes = 0;
     }
 
-    // always return to standby and clear IRQ flags, also on timeout
     state = radio.finishTransmit();
     if (state != RADIOLIB_ERR_NONE) {
         ESP_LOGW(TAG, "finishTransmit failed, code %d", state);
@@ -494,7 +513,8 @@ void NarrowbandRadio<RadioType>::handle_receive(QueueHandle_t rxQueue) {
         ESP_LOGW(TAG, "Failed to read received packet, code %d", state);
     } else {
         ESP_LOGI(TAG, "Received %u-byte packet", (unsigned)len);
-        last_packet_valid = unpack_messages(std::span<const uint8_t>(buf, len), rxQueue);
+        last_packet_valid =
+            unpack_messages(std::span<const uint8_t>(buf, len), rxQueue);
     }
 
     free(buf);

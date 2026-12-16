@@ -22,8 +22,13 @@ typedef struct message_t {
  *   delivered to commandQueue.
  * - Ground: commandQueue holds commands to transmit; received sensor data is
  *   delivered to sensorDataQueue.
- * @param commandQueue pointer to FreeRTOS queue for narrowband data
- * @param sensorDataQueue pointer to FreeRTOS queue for narrowband data
+ * Use separate queues of message_t. The radio must be the only producer on
+ * the inbound queue and the only consumer on the outbound queue. The app
+ * must free received payloads and keep ownership if an outbound send fails.
+ * A failed TX start is retried in the next transmit slot. If completion is
+ * unknown after starting, the batch is logged and not replayed automatically.
+ * @param commandQueue FreeRTOS queue for commands
+ * @param sensorDataQueue FreeRTOS queue for telemetry
  */
 void init_narrowband(QueueHandle_t commandQueue, QueueHandle_t sensorDataQueue);
 

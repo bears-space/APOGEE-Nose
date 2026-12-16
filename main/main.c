@@ -9,20 +9,23 @@
 #include "sdkconfig.h"
 #include "vigilant.h"
 
+// The example only logs received messages. It never executes commands.
+static void radio_consumer_task(void* arg) {
+    QueueHandle_t incoming = arg;
 #ifdef CONFIG_NB_RADIO_MODE_GROUND
-static void ground_telemetry_task(void* arg) {
-    QueueHandle_t sensorDataQueue = arg;
+    const char* tag = "telemetry";
+#else
+    const char* tag = "command";
+#endif
     message_t msg;
 
     while (true) {
-        if (xQueueReceive(sensorDataQueue, &msg, portMAX_DELAY) == pdTRUE) {
-            ESP_LOG_BUFFER_HEXDUMP("telemetry", msg.data, msg.length,
-                                   ESP_LOG_INFO);
+        if (xQueueReceive(incoming, &msg, portMAX_DELAY) == pdTRUE) {
+            ESP_LOG_BUFFER_HEXDUMP(tag, msg.data, msg.length, ESP_LOG_INFO);
             free(msg.data);
         }
     }
 }
-#endif
 
 void app_main(void) {
     VigilantConfig VgConfig = {.unique_component_name = "Vigilant ESP Test",
@@ -37,12 +40,15 @@ void app_main(void) {
     }
 
 #ifdef CONFIG_NB_RADIO_MODE_GROUND
-    if (xTaskCreate(ground_telemetry_task, "telemetry", 4096, sensorDataQueue,
-                    1, NULL) != pdPASS) {
-        ESP_LOGE("app_main", "Failed to create telemetry consumer");
+    QueueHandle_t incoming = sensorDataQueue;
+#else
+    QueueHandle_t incoming = commandQueue;
+#endif
+    if (xTaskCreate(radio_consumer_task, "radio_rx", 4096, incoming, 1, NULL) !=
+        pdPASS) {
+        ESP_LOGE("app_main", "Failed to create radio consumer");
         abort();
     }
-#endif
 
     init_narrowband(commandQueue, sensorDataQueue);
 
@@ -51,13 +57,13 @@ void app_main(void) {
     size_t txt_len = strlen(txt);  // excludes terminating NUL
     while (true) {
         uint8_t* buf = (uint8_t*)malloc(txt_len);
-        if (buf == NULL) {
-            // allocation failed; skip enqueue
-            continue;
+        if (buf != NULL) {
+            memcpy(buf, txt, txt_len);
+            message_t msg = {.data = buf, .length = txt_len};
+            if (xQueueSend(sensorDataQueue, &msg, portMAX_DELAY) != pdTRUE) {
+                free(buf);
+            }
         }
-        memcpy(buf, txt, txt_len);
-        message_t msg = {.data = buf, .length = txt_len};
-        xQueueSend(sensorDataQueue, &msg, portMAX_DELAY);
         vTaskDelay(pdMS_TO_TICKS(500));
     }
 #endif
