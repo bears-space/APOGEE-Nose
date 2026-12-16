@@ -1,0 +1,5 @@
+## IDF Component Manager Manifest File
+dependencies:
+  radiolib:
+    git: "https://github.com/jgromes/Radiolib.git"
+    version: "10e7925db2727e1f5c1c796191905d0a7d955eec"
