@@ -103,8 +103,6 @@
               <ul>
                   <li class="toctree-l1"><a class="reference internal" href="../partitions/">Partition Table</a>
                   </li>
-                  <li class="toctree-l1"><a class="" href="../flash-helper.md">Flash Helper</a>
-                  </li>
               </ul>
       </div>
     </div>
@@ -139,6 +137,12 @@
 <li>In VS Code, prefer the ESP-IDF extension over generic <code>CMake Tools</code></li>
 <li>If <code>CMake Tools</code> logs an include failure for <code>/tools/cmake/project.cmake</code>, it launched without the ESP-IDF environment</li>
 </ul>
+<p>To stop VSCode's <code>CMake Tools</code> extension from throwing CMake errors at you, try adding these settings to your <code>.vscode/settings.json</code>:</p>
+<pre><code class="language-json">{
+    &quot;cmake.configureOnOpen&quot;: false,
+    &quot;cmake.buildBeforeRun&quot;: false
+}
+</code></pre>
 <h2 id="bin-not-found"><code>BIN not found</code><a class="headerlink" href="#bin-not-found" title="Permanent link">&para;</a></h2>
 <p>Make sure your build succeeded and the binaries exist:</p>
 <ul>
@@ -180,7 +184,7 @@ correct flash size in <code>sdkconfig.defaults</code> so rebuilds keep the prope
   </div>
 
   <p>
-      Based on commit <a href="https://github.com/bears-space/vigilant-engine/tree/eb11c469b1b69efc59e192d41ca83cac600442ce" target="_blank" rel="noopener noreferrer">eb11c46</a> -
+      Based on commit <a href="https://github.com/bears-space/vigilant-engine/tree/d8063379e7d1a8e8460afb89e5a15cbf863b888a" target="_blank" rel="noopener noreferrer">d806337</a> -
     <a href="https://github.com/bears-space/vigilant-engine" target="_blank" rel="noopener noreferrer">GitHub Repository</a>
      - Built with <a href="https://www.mkdocs.org/">MkDocs</a> using a <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a> provided by <a href="https://readthedocs.org">Read the Docs</a>.
   </p>
