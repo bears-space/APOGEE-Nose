@@ -89,10 +89,11 @@ class NarrowbandRadio {
     static constexpr uint32_t tx_timeout_ms =
         500;  // base timeout, extended by airtime in transmit_data()
 
-    // a full-size packet takes ~880 ms on air at 2.4 kbps; the listen window
-    // must be at least that long, otherwise the radio's hardware timeout would
-    // abort a packet that is still being received when the window ends
+    // At 2.4 kbps, preamble + sync take ~20 ms and a full packet ~880 ms.
+    // Both extensions are measured from the original command deadline.
     static constexpr uint16_t listen_window_ms = 1200;
+    static constexpr uint16_t sync_grace_ms = 40;
+    static constexpr uint16_t packet_grace_ms = 1000;
 
     QueueHandle_t commandQueue;
     QueueHandle_t sensorDataQueue;
@@ -100,8 +101,11 @@ class NarrowbandRadio {
     size_t pack_messages(std::span<uint8_t> buffer, QueueHandle_t queue);
     bool unpack_messages(std::span<const uint8_t> buffer, QueueHandle_t queue);
     void transmit_data(std::span<uint8_t> buffer);
-    bool listen(uint16_t timeout_ms, bool return_on_receive,
-                QueueHandle_t rxQueue);
+    enum class ListenMode { CommandWindow, UntilValidPacket };
+    bool listen(QueueHandle_t rxQueue, ListenMode mode);
+
+   private:
+    bool wait_for_rx_done(TickType_t start, ListenMode mode);
 
    public:
     NarrowbandRadio();
@@ -122,7 +126,7 @@ class RocketRadio : public NarrowbandRadio<RocketRadio> {
             transmit_data(std::span<uint8_t>(tx_buffer.data(), bytes_copied));
 
             // listen for commands until the next transmission interval
-            listen(listen_window_ms, false, commandQueue);
+            listen(commandQueue, ListenMode::CommandWindow);
         }
     }
 };
@@ -142,10 +146,8 @@ class GroundRadio : public NarrowbandRadio<GroundRadio> {
         while (true) {
             // wait for a rocket transmission; received messages land in
             // sensorDataQueue
-            bool packet_received =
-                listen(listen_window_ms, true, sensorDataQueue);
-            if (!packet_received) {
-                ESP_LOGD(TAG, "No packet received, rocket not available");
+            if (!listen(sensorDataQueue, ListenMode::UntilValidPacket)) {
+                vTaskDelay(pdMS_TO_TICKS(100));  // back off on radio errors
                 continue;
             }
 
@@ -379,62 +381,85 @@ void NarrowbandRadio<RadioType>::transmit_data(std::span<uint8_t> buffer) {
     }
 }
 
-// Listens for packets for up to timeout_ms. The receiver is armed for a
-// single packet per iteration with a hardware timeout (the SX126x then falls
-// back to standby after a packet or timeout), so no partial or stale FIFO
-// data can ever be read. If return_on_receive is set, stops after the first
-// packet, otherwise keeps listening for the whole window.
+// Keep the same single-shot RX armed across stale notifications and idle
+// polls. Calling startReceive() again puts the chip in standby first.
 template <typename RadioType>
-bool NarrowbandRadio<RadioType>::listen(uint16_t timeout_ms,
-                                        bool return_on_receive,
-                                        QueueHandle_t rxQueue) {
-    bool packet_received = false;
-    TickType_t start = xTaskGetTickCount();
-    TickType_t timeout_ticks = pdMS_TO_TICKS(timeout_ms);
+bool NarrowbandRadio<RadioType>::wait_for_rx_done(TickType_t start,
+                                                  ListenMode mode) {
+    constexpr TickType_t window = pdMS_TO_TICKS(listen_window_ms);
+    const bool bounded = mode == ListenMode::CommandWindow;
+    TickType_t deadline = window;
 
     while (true) {
-        if (packet_received && return_on_receive) {
-            break;
+        const TickType_t elapsed = xTaskGetTickCount() - start;
+        if (!bounded || elapsed < deadline) {
+            // Ground polls for missed interrupts without interrupting RX.
+            ulTaskNotifyTakeIndexed(rxtxTaskNotifyIndex, pdTRUE,
+                                    bounded ? deadline - elapsed : window);
         }
 
-        TickType_t elapsed = xTaskGetTickCount() - start;
-        if (elapsed >= timeout_ticks) {
-            break;  // listen window over
+        // Check the latched IRQ even if the notification timed out.
+        const uint32_t irq = radio.getIrqFlags();
+        if (irq & RADIOLIB_SX126X_IRQ_RX_DONE) {
+            return true;
+        }
+        if (irq & (RADIOLIB_SX126X_IRQ_TIMEOUT | RADIOLIB_SX126X_IRQ_CRC_ERR |
+                   RADIOLIB_SX126X_IRQ_HEADER_ERR)) {
+            return false;
+        }
+        if (!bounded || xTaskGetTickCount() - start < deadline) {
+            continue;
         }
 
-        // single-shot receive, hardware timeout in units of 15.625 us
-        uint32_t rx_timeout_raw = pdTICKS_TO_MS(timeout_ticks - elapsed) * 64;
-        int state =
-            radio.startReceive(rx_timeout_raw, RADIOLIB_IRQ_RX_DEFAULT_FLAGS,
-                               RADIOLIB_IRQ_RX_DEFAULT_MASK);
+        // A preamble alone may be noise. Only a valid sync word earns
+        // enough time for a full packet. Neither flag renews its own grace.
+        if (irq & RADIOLIB_SX126X_IRQ_SYNC_WORD_VALID) {
+            deadline = window + pdMS_TO_TICKS(packet_grace_ms);
+        } else if (irq & RADIOLIB_SX126X_IRQ_PREAMBLE_DETECTED) {
+            deadline = window + pdMS_TO_TICKS(sync_grace_ms);
+        } else {
+            return false;
+        }
+        if (xTaskGetTickCount() - start >= deadline) {
+            return false;
+        }
+    }
+}
+
+template <typename RadioType>
+bool NarrowbandRadio<RadioType>::listen(QueueHandle_t rxQueue,
+                                        ListenMode mode) {
+    // Latch progress flags for the deadline check, but keep them off DIO1
+    // so the rising edge for RX_DONE still wakes the task.
+    constexpr uint32_t rx_flags = RADIOLIB_IRQ_RX_DEFAULT_FLAGS |
+                                  (1UL << RADIOLIB_IRQ_PREAMBLE_DETECTED) |
+                                  (1UL << RADIOLIB_IRQ_SYNC_WORD_VALID);
+    const TickType_t start = xTaskGetTickCount();
+    bool packet_received = false;
+
+    do {
+        // RX_TIMEOUT_NONE is single-shot without a hardware deadline.
+        // FreeRTOS owns the window so a late packet can finish in place.
+        int state = radio.startReceive(RADIOLIB_SX126X_RX_TIMEOUT_NONE,
+                                       rx_flags, RADIOLIB_IRQ_RX_DEFAULT_MASK);
         if (state != RADIOLIB_ERR_NONE) {
             ESP_LOGW(TAG, "Failed to start receiver, code %d", state);
             break;
         }
+        if (!wait_for_rx_done(start, mode)) {
+            break;
+        }
 
-        // wait for the packet to complete, the hardware timeout, or a stale
-        // notification
-        uint32_t count = ulTaskNotifyTakeIndexed(rxtxTaskNotifyIndex, pdTRUE,
-                                                 timeout_ticks - elapsed);
-
-        // the latched IRQ flags are the source of truth: a notification alone
-        // may be stale (e.g. TX_DONE from an earlier transmission), and the
-        // software timeout can race with a packet completing in the last tick
-        if (radio.getIrqFlags() & RADIOLIB_SX126X_IRQ_RX_DONE) {
-            handle_receive(rxQueue);
-
-            if (last_packet_valid) {
-                ESP_LOGI(TAG, "Packet received successfully");
-                packet_received = true;
-            } else {
-                ESP_LOGW(TAG, "Packet received but invalid");
+        handle_receive(rxQueue);
+        if (last_packet_valid) {
+            packet_received = true;
+            if (mode == ListenMode::UntilValidPacket) {
+                break;
             }
         }
-
-        if (count == 0) {
-            break;  // listen window over
-        }
-    }
+        // Never start a second packet during the grace period.
+    } while (mode == ListenMode::UntilValidPacket ||
+             xTaskGetTickCount() - start < pdMS_TO_TICKS(listen_window_ms));
 
     // return to standby so the next operation starts from a known state
     int state = radio.finishReceive();
