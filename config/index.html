@@ -78,6 +78,8 @@
     </li>
         </ul>
     </li>
+    <li class="toctree-l2"><a class="reference internal" href="#narrowband-radio-gpios">Narrowband radio GPIOs</a>
+    </li>
     <li class="toctree-l2"><a class="reference internal" href="#menuconfig-settings-status-led">Menuconfig Settings (Status LED)</a>
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="#ve_enable_status_led-bool">VE_ENABLE_STATUS_LED, bool</a>
@@ -215,6 +217,64 @@
 <li><code>NW_MODE_STA</code> STA mode</li>
 </ul>
 <hr />
+<h2 id="narrowband-radio-gpios">Narrowband radio GPIOs<a class="headerlink" href="#narrowband-radio-gpios" title="Permanent link">&para;</a></h2>
+<p>Run <code>idf.py menuconfig</code> and open <strong>Narrowband Radio Configuration → Radio GPIOs</strong>.
+Both radio modes use the same pin settings. Match them to your board before flashing.</p>
+<table>
+<thead>
+<tr>
+<th>Signal</th>
+<th style="text-align: right;">ESP32-S3 default</th>
+<th style="text-align: right;">ESP32-C6 default</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>SCLK</td>
+<td style="text-align: right;">12</td>
+<td style="text-align: right;">6</td>
+</tr>
+<tr>
+<td>MISO</td>
+<td style="text-align: right;">13</td>
+<td style="text-align: right;">7</td>
+</tr>
+<tr>
+<td>MOSI</td>
+<td style="text-align: right;">11</td>
+<td style="text-align: right;">2</td>
+</tr>
+<tr>
+<td>NSS</td>
+<td style="text-align: right;">10</td>
+<td style="text-align: right;">18</td>
+</tr>
+<tr>
+<td>DIO1</td>
+<td style="text-align: right;">45</td>
+<td style="text-align: right;">1</td>
+</tr>
+<tr>
+<td>NRST</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+</tr>
+<tr>
+<td>BUSY</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">3</td>
+</tr>
+<tr>
+<td>RXEN</td>
+<td style="text-align: right;">-1</td>
+<td style="text-align: right;">14</td>
+</tr>
+</tbody>
+</table>
+<p>Set RXEN to <code>-1</code> if the board has no separate receive-enable wire.
+The build checks that each connected radio signal uses a distinct GPIO
+with the required direction. Check your board for conflicts with other
+peripherals, including the status LED and I2C.</p>
 <h2 id="menuconfig-settings-status-led">Menuconfig Settings (Status LED)<a class="headerlink" href="#menuconfig-settings-status-led" title="Permanent link">&para;</a></h2>
 <hr />
 <h4 id="ve_enable_status_led-bool"><code>VE_ENABLE_STATUS_LED</code>, <strong>bool</strong><a class="headerlink" href="#ve_enable_status_led-bool" title="Permanent link">&para;</a></h4>
@@ -341,7 +401,7 @@ characters.</p>
   </div>
 
   <p>
-      Based on commit <a href="https://github.com/bears-space/vigilant-engine/tree/d8063379e7d1a8e8460afb89e5a15cbf863b888a" target="_blank" rel="noopener noreferrer">d806337</a> -
+      Based on commit <a href="https://github.com/bears-space/vigilant-engine/tree/b85bcdf608eec091211c30c682f0b35d474a70c5" target="_blank" rel="noopener noreferrer">b85bcdf</a> -
     <a href="https://github.com/bears-space/vigilant-engine" target="_blank" rel="noopener noreferrer">GitHub Repository</a>
      - Built with <a href="https://www.mkdocs.org/">MkDocs</a> using a <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a> provided by <a href="https://readthedocs.org">Read the Docs</a>.
   </p>
