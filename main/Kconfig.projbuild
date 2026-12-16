@@ -184,3 +184,13 @@ menu "Narrowband Radio Configuration"
     endchoice
 
 endmenu
+
+rsource "../vigilant-engine-recovery/Kconfig.network"
+
+menu "Vigilant Engine Configuration: Frontend"
+    config VE_DISABLE_FRONTEND
+        bool "Disable Frontend Embedded HTML"
+        default n
+        help
+            Enable this option to disable the frontend functionality in Vigilant Engine. This is useful for headless operation or when the frontend is not needed. Note: this only removes the html embedded in the firmware, the api routes are still available.
+endmenu

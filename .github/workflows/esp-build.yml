@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   frontend:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64, docker]
 
     steps:
       - name: Checkout repository
@@ -48,8 +48,11 @@ jobs:
           if-no-files-found: error
 
   firmware:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted]
     needs: frontend
+    strategy:
+      matrix:
+        idf_target: [esp32s3, esp32p4, esp32c6]
     if: >-
       (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
       (github.event_name == 'pull_request' && github.base_ref == 'main')
@@ -71,9 +74,10 @@ jobs:
 
       - name: Build firmware
         env:
-          IDF_TARGET: esp32c6
+          IDF_TARGET: ${{ matrix.idf_target }}
         run: |
           idf.py \
             -DVE_BUILD_WEB=OFF \
             -DVE_VIGILANT_HTML="${GITHUB_WORKSPACE}/.ci-artifacts/frontend/vigilant.html" \
+            -DVE_RECOVERY_HTML="${GITHUB_WORKSPACE}/.ci-artifacts/frontend/recovery.html" \
             build

@@ -4,13 +4,16 @@ build
 sdkconfig
 sdkconfig.ci*
 sdkconfig.defaults
+!/vigilant-engine-recovery/sdkconfig.defaults
 sdkconfig.old
-/managed_components
+managed_components
 dependencies.lock
 /node_modules
 partitions.csv
 .venv
 uv.lock
+/site
+__pycache__/
 
 vigilant-engine-recovery/main/static/*
 components/vigilant_engine/static/*
