@@ -23,6 +23,27 @@ The network mode of the esp node.
 - `NW_MODE_AP` AP mode
 - `NW_MODE_STA` STA mode
 ___
+## Narrowband radio GPIOs
+
+Run `idf.py menuconfig` and open **Narrowband Radio Configuration → Radio GPIOs**.
+Both radio modes use the same pin settings. Match them to your board before flashing.
+
+| Signal | ESP32-S3 default | ESP32-C6 default |
+| --- | ---: | ---: |
+| SCLK | 12 | 6 |
+| MISO | 13 | 7 |
+| MOSI | 11 | 2 |
+| NSS | 10 | 18 |
+| DIO1 | 45 | 1 |
+| NRST | 0 | 0 |
+| BUSY | 2 | 3 |
+| RXEN | -1 | 14 |
+
+Set RXEN to `-1` if the board has no separate receive-enable wire.
+The build checks that each connected radio signal uses a distinct GPIO
+with the required direction. Check your board for conflicts with other
+peripherals, including the status LED and I2C.
+
 ## Menuconfig Settings (Status LED)
 ___
 #### `VE_ENABLE_STATUS_LED`, **bool**

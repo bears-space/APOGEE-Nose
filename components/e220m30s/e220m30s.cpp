@@ -12,43 +12,52 @@
 #include <cstring>
 #include <span>
 
+#include "driver/gpio.h"
 #include "esp_log.h"
+#include "sdkconfig.h"
 
 namespace {
 
 static const char* TAG = "Narrowband";
 
-// radio role is selected in menuconfig (main/Kconfig.projbuild, NB_RADIO_MODE)
 #if !defined(CONFIG_NB_RADIO_MODE_ROCKET) && \
     !defined(CONFIG_NB_RADIO_MODE_GROUND)
 #error "NB_RADIO_MODE is not set. Select rocket or ground mode in menuconfig."
 #endif
 
+constexpr int SCLK_PIN = CONFIG_NB_RADIO_SCLK_GPIO;
+constexpr int MISO_PIN = CONFIG_NB_RADIO_MISO_GPIO;
+constexpr int MOSI_PIN = CONFIG_NB_RADIO_MOSI_GPIO;
+constexpr int NSS_PIN = CONFIG_NB_RADIO_NSS_GPIO;
+constexpr int DIO1_PIN = CONFIG_NB_RADIO_DIO1_GPIO;
+constexpr int NRST_PIN = CONFIG_NB_RADIO_NRST_GPIO;
+constexpr int BUSY_PIN = CONFIG_NB_RADIO_BUSY_GPIO;
+constexpr int RXEN_PIN = CONFIG_NB_RADIO_RXEN_GPIO;
+
+constexpr bool valid_radio_pins() {
+    uint64_t used = 0;
+    for (int pin : {SCLK_PIN, MOSI_PIN, NSS_PIN, NRST_PIN, RXEN_PIN}) {
+        if (pin == -1) continue;  // Optional RXEN.
+        if (!GPIO_IS_VALID_OUTPUT_GPIO(pin) || (used & (1ULL << pin))) {
+            return false;
+        }
+        used |= 1ULL << pin;
+    }
+    for (int pin : {MISO_PIN, DIO1_PIN, BUSY_PIN}) {
+        if (!GPIO_IS_VALID_GPIO(pin) || (used & (1ULL << pin))) {
+            return false;
+        }
+        used |= 1ULL << pin;
+    }
+    return true;
+}
+
+static_assert(valid_radio_pins(),
+              "Select distinct, valid input and output pins in Radio GPIOs");
+
 template <typename RadioType>
 class NarrowbandRadio {
    private:
-    // pin definitions
-
-    /*
-    static constexpr int SCLK_PIN = 12;
-    static constexpr int MISO_PIN = 13;
-    static constexpr int MOSI_PIN = 11;
-    static constexpr int NSS_PIN = 10;
-    static constexpr int DIO1_PIN = 45;
-    static constexpr int NRST_PIN = 0;
-    static constexpr int BUSY_PIN = 2;
-    static constexpr int RXEN_PIN = RADIOLIB_NC;
-    */
-
-    static constexpr int SCLK_PIN = 12;
-    static constexpr int MISO_PIN = 13;
-    static constexpr int MOSI_PIN = 11;
-    static constexpr int NSS_PIN = 10;
-    static constexpr int DIO1_PIN = 45;
-    static constexpr int NRST_PIN = 0;
-    static constexpr int BUSY_PIN = 2;
-    static constexpr int RXEN_PIN = RADIOLIB_NC;
-
     EspHal hal;
     Module module;
     LLCC68 radio;
@@ -188,6 +197,9 @@ void NarrowbandRadio<RadioType>::init(QueueHandle_t commandQueue,
     }
 
     radio.setDio2AsRfSwitch(true);
+    if constexpr (RXEN_PIN >= 0) {
+        radio.setRfSwitchPins(RXEN_PIN, RADIOLIB_NC);
+    }
 
     // register the DIO1 callback; it must be IRAM-safe and must not touch the
     // radio. RX and TX events share DIO1, so the same handler is used for both
