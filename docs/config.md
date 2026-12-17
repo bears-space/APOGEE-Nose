@@ -23,82 +23,93 @@ The network mode of the esp node.
 - `NW_MODE_AP` AP mode
 - `NW_MODE_STA` STA mode
 ___
-## Menuconfig Settings (Example / HTTP)
-___
-#### `EXAMPLE_BASIC_AUTH`, **bool**
-Enable HTTP Basic Authentication for the web server. When enabled, clients must provide a username and password in the HTTP headers before accessing protected resources.
+## Narrowband radio GPIOs
 
-**default**: `0`
-___
-#### `EXAMPLE_BASIC_AUTH_USERNAME`, **string**
-The username used for HTTP Basic Authentication. This setting is only available when `EXAMPLE_BASIC_AUTH` is enabled.
+Run `idf.py menuconfig` and open **Narrowband Radio Configuration → Radio GPIOs**.
+Both radio modes use the same pin settings. Match them to your board before flashing.
 
-**default**: `"ESP32"`
-___
-#### `EXAMPLE_BASIC_AUTH_PASSWORD`, **string**
-The password used for HTTP Basic Authentication. This setting is only available when `EXAMPLE_BASIC_AUTH` is enabled.
+| Signal | ESP32-S3 default | ESP32-C6 default |
+| --- | ---: | ---: |
+| SCLK | 12 | 6 |
+| MISO | 13 | 7 |
+| MOSI | 11 | 2 |
+| NSS | 10 | 18 |
+| DIO1 | 45 | 1 |
+| NRST | 0 | 0 |
+| BUSY | 2 | 3 |
+| RXEN | -1 | 14 |
 
-**default**: `"ESP32Webserver"`
-___
-#### `EXAMPLE_ENABLE_SSE_HANDLER`, **bool**
-Enable Server-Sent Events (SSE) support so the server can push real-time updates to connected clients over HTTP.
+Set RXEN to `-1` if the board has no separate receive-enable wire.
+The build checks that each connected radio signal uses a distinct GPIO
+with the required direction. Check your board for conflicts with other
+peripherals, including the status LED and I2C.
 
-**default**: `0`
-___
 ## Menuconfig Settings (Status LED)
-___
-#### `VE_INVERT_STATUS_LED`, **bool**
-Depending on the board and LED, some activate on LOW and some activate on HIGH. To invert and turn the LED on for LOW, set this option to true.
-
-**default**: `1`
 ___
 #### `VE_ENABLE_STATUS_LED`, **bool**
 Enable status LED, enable this option to use the status LED functionality in Vigilant Engine. The status LED provides visual feedback on the system's status and operations, and can optionally be used for visual output.
 
 **default**: `1`
 ___
-#### `VE_LED_TYPE`, **enum**
-Select the status LED hardware type used by Vigilant Engine.
-###### Options:
-- `VE_LED_TYPE_WS2812B` Uses a single WS2812B addressable RGB LED.
-- `VE_LED_TYPE_NONE` Uses a generic GPIO-driven LED setup.
 
-This setting is only available when `VE_ENABLE_STATUS_LED` is enabled.
-
-___
-#### `VE_STATUS_LED_MODE`, **enum**
-Choose how the status LED conveys information depending on your board or preference. This setting applies when `VE_LED_TYPE` is set to `VE_LED_TYPE_NONE`.
-###### Options:
-- `VE_STATUS_LED_MODE_RGB` Shows status information by changing colors and frequency. Suitable for a basic RGB led consisting of three separate GPIO pins.
-- `VE_STATUS_LED_MODE_BLINK` Varies frequency of blinking to match current status. Suitable for a basic led consisting of one GPIO pin.
-
-**default**: `VE_STATUS_LED_MODE_RGB`
-___
 #### `VE_STATUS_WS2812B_PIN`, **int**
-The GPIO pin used as the data output for the WS2812B status LED. This setting applies when `VE_LED_TYPE` is set to `VE_LED_TYPE_WS2812B`.
+The GPIO pin used as the data output for the WS2812B status LED.
 
 **default**: `8`
-___
-#### `VE_STATUS_LED_GPIO_RED`, **int**
-The GPIO pin number for the red status LED in `RGB` mode. This setting applies when `VE_LED_TYPE` is set to `VE_LED_TYPE_NONE` and `VE_STATUS_LED_MODE` is set to `VE_STATUS_LED_MODE_RGB`.
 
-**default**: `46`
-___
-#### `VE_STATUS_LED_GPIO_GREEN`, **int**
-The GPIO pin number for the green status LED in `RGB` mode. This setting applies when `VE_LED_TYPE` is set to `VE_LED_TYPE_NONE` and `VE_STATUS_LED_MODE` is set to `VE_STATUS_LED_MODE_RGB`.
+---
+
+#### `VE_INVERT_WS2812B_SIGNAL`, **bool**
+Depending on the board and LED, some activate on LOW and some activate on HIGH. To invert and turn the LED on for LOW, set this option to true.
 
 **default**: `0`
 ___
-#### `VE_STATUS_LED_GPIO_BLUE`, **int**
-The GPIO pin number for the blue status LED in `RGB` mode. This setting applies when `VE_LED_TYPE` is set to `VE_LED_TYPE_NONE` and `VE_STATUS_LED_MODE` is set to `VE_STATUS_LED_MODE_RGB`.
 
-**default**: `45`
-___
-#### `VE_STATUS_LED_GPIO_BLINK`, **int**
-The GPIO pin number for the single status LED in `BLINK` mode. This setting applies when `VE_LED_TYPE` is set to `VE_LED_TYPE_NONE` and `VE_STATUS_LED_MODE` is set to `VE_STATUS_LED_MODE_BLINK`.
+#### `VE_LOG_INFO_PULSE_MS`, **int**
+Set the duration of the pulse for log INFO events in milliseconds.
 
-**default**: `48`
+**default**: `35`
+**range**: `1..60000`
+
 ___
+
+#### `VE_LOG_WARN_PULSE_MS`, **int**
+Set the duration of the pulse for log WARN events in milliseconds.
+
+**default**: `80`
+**range**: `1..60000`
+
+___
+
+#### `VE_LOG_ERROR_PULSE_MS`, **int**
+Set the duration of the pulse for log ERROR events in milliseconds.
+
+**default**: `200`
+**range**: `1..60000`
+
+___
+
+#### `VE_LED_COLOR_INFO`, **hex**
+RGB color in hex format used to show INFO logs.
+
+**default**: `0x40F284`
+
+___
+
+#### `VE_LED_COLOR_WARNING`, **hex**
+RGB color in hex format used to show WARN logs.
+
+**default**: `0xFFFF00`
+
+___
+
+#### `VE_LED_COLOR_ERROR`, **hex**
+RGB color in hex format used to show ERROR logs.
+
+**default**: `0xFF0000`
+
+___
+
 ## Menuconfig Settings (WiFi)
 ___
 #### `VE_STA_SSID`, **string**
@@ -126,3 +137,60 @@ The password for the WiFi Access Point (AP) mode of the Vigilant Engine.
 
 **default**: `"starstreak"`
 ___
+## Menuconfig Settings (Recovery)
+___
+#### `VE_RECOVERY_NETWORK_MODE`, **choice**
+Select the recovery firmware network mode.
+###### Options:
+- `VE_RECOVERY_NETWORK_MODE_AP` Creates a recovery access point
+- `VE_RECOVERY_NETWORK_MODE_STA` Connects recovery to an existing WiFi network
+- `VE_RECOVERY_NETWORK_MODE_APSTA` Enables both interfaces
+
+**default**: `VE_RECOVERY_NETWORK_MODE_AP`
+___
+#### `VE_RECOVERY_STA_SSID`, **string**
+The WiFi network the recovery firmware joins in `STA` or `AP+STA` mode.
+
+**default**: `"starstreak"`
+___
+#### `VE_RECOVERY_STA_PASSWORD`, **string**
+The password for the recovery station network. Leave it empty for an open network.
+
+**default**: `"starstreak"`
+___
+#### `VE_RECOVERY_AP_SSID_PREFIX`, **string**
+The recovery access point prefix. The firmware appends the final two MAC address bytes.
+
+**default**: `"VE-Recovery-"`
+___
+#### `VE_RECOVERY_AP_PASSWORD`, **string**
+The recovery access point password. It must be empty for an open network or contain 8 to 63
+characters.
+
+**default**: `"starstreak"`
+___
+#### `VE_RECOVERY_AP_CHANNEL`, **int**
+The WiFi channel used by the recovery access point.
+
+**range**: `1` to `14`
+
+**default**: `6`
+___
+#### `VE_RECOVERY_MAX_CONN`, **int**
+The maximum number of stations that can connect to the recovery access point simultaneously.
+
+**range**: `1` to `15`
+
+**default**: `2`
+___
+#### `VE_RECOVERY_CONNECTION_TIMEOUT_SECONDS`, **int**
+The number of seconds recovery waits for its station interface to connect before continuing.
+
+**range**: `1` to `3600`
+
+**default**: `30`
+___
+## Vigilant Engine Settings
+___
+#### `VE_DISABLE_FRONTEND`, **bool**
+Option to disable the frontend embed for the main app, to save flash space. API routes will still be accessible.

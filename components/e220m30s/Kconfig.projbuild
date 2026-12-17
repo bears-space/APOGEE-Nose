@@ -1,0 +1,70 @@
+menu "Narrowband Radio Configuration"
+
+    choice NB_RADIO_MODE
+        prompt "Radio Mode"
+        default NB_RADIO_MODE_ROCKET
+        help
+            Select the mode for the narrowband radio functionality.
+
+        config NB_RADIO_MODE_ROCKET
+            bool "Rocket Mode"
+
+        config NB_RADIO_MODE_GROUND
+            bool "Ground Mode"
+    endchoice
+
+    menu "Radio GPIOs"
+
+        config NB_RADIO_SCLK_GPIO
+            int "SPI clock (SCLK)"
+            range 0 SOC_GPIO_OUT_RANGE_MAX
+            default 6 if IDF_TARGET_ESP32C6
+            default 12
+
+        config NB_RADIO_MISO_GPIO
+            int "SPI data from radio (MISO)"
+            range 0 SOC_GPIO_IN_RANGE_MAX
+            default 7 if IDF_TARGET_ESP32C6
+            default 13
+
+        config NB_RADIO_MOSI_GPIO
+            int "SPI data to radio (MOSI)"
+            range 0 SOC_GPIO_OUT_RANGE_MAX
+            default 2 if IDF_TARGET_ESP32C6
+            default 11
+
+        config NB_RADIO_NSS_GPIO
+            int "SPI chip select (NSS)"
+            range 0 SOC_GPIO_OUT_RANGE_MAX
+            default 18 if IDF_TARGET_ESP32C6
+            default 10
+
+        config NB_RADIO_DIO1_GPIO
+            int "Packet interrupt (DIO1)"
+            range 0 SOC_GPIO_IN_RANGE_MAX
+            default 1 if SOC_GPIO_IN_RANGE_MAX < 45
+            default 45
+
+        config NB_RADIO_NRST_GPIO
+            int "Reset (NRST)"
+            range 0 SOC_GPIO_OUT_RANGE_MAX
+            default 0
+
+        config NB_RADIO_BUSY_GPIO
+            int "Radio busy (BUSY)"
+            range 0 SOC_GPIO_IN_RANGE_MAX
+            default 3 if IDF_TARGET_ESP32C6
+            default 2
+
+        config NB_RADIO_RXEN_GPIO
+            int "Receive enable (RXEN, -1 if unconnected)"
+            range -1 SOC_GPIO_OUT_RANGE_MAX
+            default 14 if IDF_TARGET_ESP32C6
+            default -1
+            help
+                Set this to the GPIO driving an active-high RXEN input.
+                Leave it at -1 when the module handles switching internally.
+                DIO2 remains under radio control in either case.
+
+    endmenu
+endmenu
